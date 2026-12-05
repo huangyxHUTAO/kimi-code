@@ -1895,7 +1895,7 @@ export class AgentTestContext {
     const tokenCounting = this.tokenCounting;
     return {
       history: context.history(),
-      tokenCount: tokenCounting.get().measured,
+      tokenCount: tokenCounting.get().size,
     };
   }
 
