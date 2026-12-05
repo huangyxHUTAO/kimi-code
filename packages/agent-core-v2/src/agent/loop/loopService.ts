@@ -24,7 +24,6 @@ import { createToolSelectResolver } from './toolSelectPolicy';
 import { createManagedInstructionsResolver } from './managedInstructionsPolicy';
 import { RequestMetadataTracker, createRequestMetadataResolver } from './requestMetadata';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
-import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
@@ -229,7 +228,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @IAgentStateService private readonly states: IAgentStateService,
     @IWireService private readonly wire: IWireService,
     @IInstantiationService private readonly instantiation: IInstantiationService,
-    @ISessionTokenCountingService private readonly tokenCounting: ISessionTokenCountingService,
     @IProviderCatalogService private readonly providerCatalog: IProviderCatalogService,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @ISessionRequestAttributionService attribution: ISessionRequestAttributionService,
