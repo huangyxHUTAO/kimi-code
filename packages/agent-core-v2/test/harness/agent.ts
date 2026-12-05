@@ -2057,7 +2057,14 @@ export class AgentTestContext {
   }
 
   appendExchange(_step: number, userText: string, assistantText: string, tokenTotal: number): void {
-    this.appendTurnExchange(userText, assistantText, tokenTotal);
+    this.appendUserText(userText);
+    this.appendAssistantMessage({
+      role: 'assistant',
+      content: [{ type: 'text', text: assistantText }],
+      toolCalls: [],
+      usage: usageForTotal(tokenTotal),
+    });
+    this.coverUsage(tokenTotal);
   }
 
   appendTurnExchange(userText: string, assistantText: string, tokenTotal?: number): void {
