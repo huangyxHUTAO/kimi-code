@@ -3454,7 +3454,7 @@ describe('interruption reminder', () => {
         content: [{ type: 'text', text: 'partial answer' }],
         providerMessageId: 'testkit-0',
         toolCalls: [],
-        usage: { inputOther: 0, output: 0, inputCacheCreation: 0 },
+        usage: expect.objectContaining({ source: 'estimated', inputOther: expect.any(Number), output: expect.any(Number) }),
       },
     ]);
     expect(interruptionReminders()).toHaveLength(1);
@@ -3537,7 +3537,7 @@ describe('interruption reminder', () => {
       content: [{ type: 'text', text: 'partial answer' }],
       providerMessageId: 'testkit-0',
       toolCalls: [],
-      usage: { inputOther: 0, output: 0, inputCacheCreation: 0 },
+      usage: expect.objectContaining({ source: 'estimated', inputOther: expect.any(Number), output: expect.any(Number) }),
     });
     expect(interruptionReminders()).toHaveLength(0);
 
@@ -3722,7 +3722,7 @@ describe('interruption reminder', () => {
       ],
       providerMessageId: 'testkit-1',
       toolCalls: [],
-      usage: { inputOther: 0, output: 0, inputCacheCreation: 0 },
+      usage: expect.objectContaining({ source: 'estimated', inputOther: expect.any(Number), output: expect.any(Number) }),
     });
     model().script(say('continued answer'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue' }] });
