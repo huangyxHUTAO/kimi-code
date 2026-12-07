@@ -613,18 +613,18 @@ describe('agent mcp / compaction routing', () => {
     await expect(agent.compact()).resolves.toEqual({ commandId: 'cmd_1', acceptedAs: 'compact' });
     expect(channel.calls[0]).toEqual({
       scope: { sessionId: 's1', agentId: 'main' },
-      service: 'sessionCommandQueue',
+      service: 'agentFullCompactionService',
       method: 'submitCompact',
-      args: [{ agentId: 'main', instruction: undefined }],
+      args: [{ instruction: undefined }],
     });
 
     channel.result = { commandId: 'cmd_2', acceptedAs: 'queue' };
     await expect(agent.compact({ instruction: 'keep the plan' })).resolves.toEqual({ commandId: 'cmd_2', acceptedAs: 'queue' });
     expect(channel.calls[1]).toEqual({
       scope: { sessionId: 's1', agentId: 'main' },
-      service: 'sessionCommandQueue',
+      service: 'agentFullCompactionService',
       method: 'submitCompact',
-      args: [{ agentId: 'main', instruction: 'keep the plan' }],
+      args: [{ instruction: 'keep the plan' }],
     });
   });
 });

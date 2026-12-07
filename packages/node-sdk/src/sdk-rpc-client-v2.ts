@@ -45,7 +45,7 @@
  *   /init run); `setThinking` / `compact` /
  *   `cancelCompaction` / `undoHistory` / `clearContext` / `importContext` →
  *   agent-scope services through the live
- *   session handle (`compact` goes through `ISessionCommandQueue`); `getStatus` → the same six-slice
+ *   session handle (`compact` goes through `IAgentFullCompactionService`); `getStatus` → the same six-slice
  *   aggregate the base class builds, re-read from the profile / permission /
  *   swarm services plus the facade. `importContext` composes v1's exact
  *   message + rejections over v2 primitives (`src/v2/import-context.ts`) —
@@ -165,7 +165,6 @@ import {
   IAgentConversationUndoService,
   IAgentCronService,
   IAgentFullCompactionService,
-  ISessionCommandQueue,
   IAgentGoalService,
   IAgentPluginService,
   IAgentLifecycleService,
@@ -2421,15 +2420,14 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   /**
-   * Submits a manual compaction through the session command queue: launches
+   * Submits a manual compaction through the core loop command queue: launches
    * immediately when the agent is idle, or queues behind active/queued work
    * and runs in FIFO order once the agent becomes idle.
    */
   override async compact(input: SessionIdRpcInput & CompactOptions): Promise<void> {
     await this.withStaleReload(input.sessionId, async () => {
       const agent = await this.agentScope(input.sessionId);
-      agent.accessor.get(ISessionCommandQueue).submitCompact({
-        agentId: agent.id,
+      agent.accessor.get(IAgentFullCompactionService).submitCompact({
         instruction: input.instruction,
       });
     });

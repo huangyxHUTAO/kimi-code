@@ -1,6 +1,7 @@
 import type { IAgentCommandService } from '@moonshot-ai/agent-core-v2/agent/command/agentCommand';
 import type { IAgentMcpService } from '@moonshot-ai/agent-core-v2/agent/mcp/mcp';
 import type { IAgentEnvironmentBindingService } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBinding';
+import type { IAgentFullCompactionService } from '@moonshot-ai/agent-core-v2/agent/fullCompaction/fullCompaction';
 
 import type { ISessionTokenCountingService } from '@moonshot-ai/agent-core-v2/features/tokenCounting/session/sessionTokenCounting';
 import type { IAgentPlanService } from '@moonshot-ai/agent-core-v2/features/plan/plan';
@@ -40,10 +41,7 @@ export type PromptWithSkillsInput = Omit<Parameters<IAgentSkillService['promptWi
   input: readonly ContentPart[];
 };
 export type PromptWithSkillsResult = Awaited<ReturnType<IAgentSkillService['promptWithSkills']>>;
-export type AgentCompactResult = {
-  readonly commandId: string;
-  readonly acceptedAs: 'turn' | 'steer' | 'queue' | 'compact';
-};
+export type AgentCompactResult = ReturnType<IAgentFullCompactionService['submitCompact']>;
 export type ShellCommandResult = Awaited<ReturnType<IAgentShellCommandService['run']>>;
 export type SetModelResult = Awaited<ReturnType<IAgentLoopService['setModel']>>;
 export type ThinkingLevel = ReturnType<IAgentLoopService['getEffectiveThinkingLevel']>;
@@ -203,8 +201,8 @@ export function createAgentFacade(call: ScopedCaller, scope: ScopeRef): AgentFac
     getMcpServers: () =>
       call(scope, 'agentMcpService', 'list', []) as Promise<readonly McpServerEntry[]>,
     compact: (input) =>
-      call(scope, 'sessionCommandQueue', 'submitCompact', [
-        { agentId: scope.agentId ?? 'main', instruction: input?.instruction },
+      call(scope, 'agentFullCompactionService', 'submitCompact', [
+        { instruction: input?.instruction },
       ]) as Promise<AgentCompactResult>,
   };
 }

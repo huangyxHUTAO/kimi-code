@@ -16,7 +16,6 @@ import {
   IEventService,
   IFileService,
   ISessionManager,
-  ISessionCommandQueue,
   ISessionMediaStore,
   ISessionMetadata,
   ISessionSkillCatalog,
@@ -122,7 +121,6 @@ async function resolvePromptFromSession(session: ISessionScopeHandle, agentId?: 
   }
   return {
     agentId: agent.id,
-    commandQueue: session.accessor.get(ISessionCommandQueue),
     prompt: agent.accessor.get(IAgentLoopService),
     skill: agent.accessor.get(IAgentSkillService),
     events: agent.accessor.get(IEventBus),
@@ -293,7 +291,7 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, convers
       try {
         const { session_id } = req.params;
         const resolved = await resolvePrompt(core, session_id);
-        await resolved.commandQueue.steer(resolved.agentId, req.body.prompt_ids);
+        await resolved.prompt.steer(req.body.prompt_ids);
         reply.send(okEnvelope({ steered: true, prompt_ids: [...req.body.prompt_ids] }, req.id));
       } catch (error) {
         sendMappedError(reply, req, error);
@@ -409,13 +407,15 @@ const queueActions: ActionTable<'move' | 'abort', PromptActionExtra> = {
 function moveQueuedAction(ctx: PromptActionCtx): void {
   const { resolved, req, reply, id, body } = ctx;
   const move = body as QueueMoveRequest;
-  resolved.commandQueue.move(resolved.agentId, id, move.before_command_id ?? move.before_prompt_id);
+  if (!resolved.prompt.loop.moveQueued(id, move.before_command_id ?? move.before_prompt_id)) {
+    throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `command ${id} is not queued`);
+  }
   reply.send(okEnvelope({}, req.id));
 }
 
 function abortQueuedAction(ctx: PromptActionCtx): void {
   const { resolved, session_id, req, reply, id } = ctx;
-  if (!resolved.commandQueue.cancel(resolved.agentId, id)) {
+  if (!resolved.prompt.loop.cancel(id)?.canceled) {
     throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `command ${id} is not queued`);
   }
   requestLog(req)?.info({ session_id, agent_id: resolved.agentId, command_id: id }, 'queued command aborted');
@@ -429,7 +429,7 @@ async function abortPromptAction(ctx: PromptActionCtx): Promise<void> {
     reply.send(okEnvelope({ aborted: true }, req.id));
     return;
   }
-  if (resolved.commandQueue.cancel(resolved.agentId, id)) {
+  if (resolved.prompt.loop.cancel(id)?.canceled) {
     requestLog(req)?.info({ session_id, agent_id: resolved.agentId, prompt_id: id }, 'queued command aborted');
     reply.send(okEnvelope({ aborted: true }, req.id));
     return;
@@ -666,12 +666,10 @@ export async function runPromptSubmission(
         );
         return projectPromptSnapshot(resolved.prompt.promptSnapshot(id)!);
       }
-      const ack = resolved.commandQueue.submitPrompt({
-        agentId: resolved.agentId,
-        commandId: promptId,
-        message: entry,
-        delivery: body.delivery,
-      });
+      const submitted = body.delivery === 'steer' && resolved.prompt.loop.state.status === 'running'
+        ? resolved.prompt.sendNow(entry)
+        : resolved.prompt.submit(entry);
+      const ack = { commandId: submitted.id, acceptedAs: submitted.acceptedAs };
       const cancellation = admission?.cancellation;
       admission?.dispose();
       admission = undefined;

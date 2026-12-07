@@ -16,6 +16,24 @@ export interface QueuedManualCompactionInput {
   readonly instruction?: string;
 }
 
+export interface SubmitCompactInput {
+  readonly commandId?: string;
+  readonly instruction?: string;
+}
+
+export interface SubmitCompactAck {
+  readonly commandId: string;
+  readonly acceptedAs: 'compact' | 'queue';
+}
+
+export interface CompactCommandPayload {
+  readonly instruction?: string;
+}
+
+export function isCompactCommandPayload(payload: unknown): payload is CompactCommandPayload {
+  return typeof payload === 'object' && payload !== null;
+}
+
 export interface FullCompactionTask {
   readonly abortController: AbortController;
   readonly promise: Promise<CompactionResult>;
@@ -29,6 +47,7 @@ export interface IAgentFullCompactionService {
 
   readonly compacting: FullCompactionTask | null;
   begin(input: FullCompactionInput): boolean;
+  submitCompact(input: SubmitCompactInput): SubmitCompactAck;
   runQueued(input: QueuedManualCompactionInput, signal: AbortSignal): Promise<void>;
   cancel(): void;
 

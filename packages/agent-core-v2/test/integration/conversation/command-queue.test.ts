@@ -1,21 +1,29 @@
+import { queuedCommandId } from '@moonshot-ai/core/loop/index';
 import { held, say } from '@moonshot-ai/testkit/model';
 import { expect, test as base, vi } from 'vitest';
 
+import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
-import { ISessionCommandQueue } from '#/features/commandQueue/commandQueue';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 
 import { testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
 
 const test = base.extend<TestkitAgentFixtures>(testkitAgentFixtures());
 
+function queuedIds(loop: IAgentLoopService): string[] {
+  return loop.loop.state.inbox.commands.flatMap((entry) => {
+    const id = queuedCommandId(entry);
+    return id === undefined ? [] : [id];
+  });
+}
+
 test('runs prompt, queued compaction, and prompt in FIFO order with truthful continuation and no transient idle', async ({ agent, model }) => {
   model.script(held('a-hold', say('reply A')), say('reply B'));
   model.lane('compaction').script(say('Summary after A.'));
 
-  const queue = agent.get(ISessionCommandQueue);
+  const compaction = agent.get(IAgentFullCompactionService);
   const activity = agent.get(ISessionActivityView);
   const loop = agent.get(IAgentLoopService);
   const bus = agent.get(IEventBus);
@@ -31,11 +39,11 @@ test('runs prompt, queued compaction, and prompt in FIFO order with truthful con
     expect(first).toMatchObject({ turn_id: 0 });
     await model.hold('a-hold').reached();
 
-    const compactAck = queue.submitCompact({ agentId: 'main', commandId: 'cmd_compact' });
+    const compactAck = compaction.submitCompact({ commandId: 'cmd_compact' });
     expect(compactAck).toEqual({ commandId: 'cmd_compact', acceptedAs: 'queue' });
     const second = await agent.rpc.prompt({ input: [{ type: 'text', text: 'Prompt B' }], promptId: 'p_b' });
     expect(second).toBeUndefined();
-    expect(queue.list('main').map((command) => command.commandId)).toEqual(['cmd_compact', 'p_b']);
+    expect(queuedIds(loop)).toEqual(['cmd_compact', 'p_b']);
 
     let settledEarly = true;
     const settled = loop.settled().then(() => {
@@ -50,7 +58,7 @@ test('runs prompt, queued compaction, and prompt in FIFO order with truthful con
     expect(busyStates.slice(0, -1)).not.toContain(false);
     expect(busyStates.at(-1)).toBe(false);
     expect(activity.state().busy).toBe(false);
-    expect(queue.list('main')).toEqual([]);
+    expect(queuedIds(loop)).toEqual([]);
 
     const mainRequests = model.requests('main');
     expect(mainRequests).toHaveLength(2);
@@ -69,23 +77,23 @@ test('runs prompt, queued compaction, and prompt in FIFO order with truthful con
 
 test('reorders and cancels queued prompts and compactions across kinds', async ({ agent, model }) => {
   model.script(held('hold-a', say('reply A')), say('reply D'));
-  const queue = agent.get(ISessionCommandQueue);
+  const compaction = agent.get(IAgentFullCompactionService);
   const loop = agent.get(IAgentLoopService);
 
   try {
     await agent.rpc.prompt({ input: [{ type: 'text', text: 'Prompt A' }], promptId: 'p_a' });
     await model.hold('hold-a').reached();
     await agent.rpc.prompt({ input: [{ type: 'text', text: 'Prompt B' }], promptId: 'p_b' });
-    queue.submitCompact({ agentId: 'main', commandId: 'cmd_c' });
+    compaction.submitCompact({ commandId: 'cmd_c' });
     await agent.rpc.prompt({ input: [{ type: 'text', text: 'Prompt D' }], promptId: 'p_d' });
-    expect(queue.list('main').map((command) => command.commandId)).toEqual(['p_b', 'cmd_c', 'p_d']);
+    expect(queuedIds(loop)).toEqual(['p_b', 'cmd_c', 'p_d']);
 
-    queue.move('main', 'p_d', 'p_b');
-    expect(queue.list('main').map((command) => command.commandId)).toEqual(['p_d', 'p_b', 'cmd_c']);
-    expect(queue.cancel('main', 'p_b')).toBe(true);
-    expect(queue.cancel('main', 'cmd_c')).toBe(true);
-    expect(queue.cancel('main', 'cmd_c')).toBe(false);
-    expect(queue.list('main').map((command) => command.commandId)).toEqual(['p_d']);
+    expect(loop.loop.moveQueued('p_d', 'p_b')).toBe(true);
+    expect(queuedIds(loop)).toEqual(['p_d', 'p_b', 'cmd_c']);
+    expect(loop.loop.cancel('p_b')?.canceled).toBe(true);
+    expect(loop.loop.cancel('cmd_c')?.canceled).toBe(true);
+    expect(loop.loop.cancel('cmd_c')?.canceled).toBe(false);
+    expect(queuedIds(loop)).toEqual(['p_d']);
 
     model.hold('hold-a').release();
     await loop.settled();
@@ -101,24 +109,24 @@ test('resumes a queued compaction when the active turn is cancelled and rejects 
   model.script(held('cancel-hold', say('unused')));
   model.lane('compaction').script(held('compact-hold', say('Summary after cancel.')));
 
-  const queue = agent.get(ISessionCommandQueue);
+  const compaction = agent.get(IAgentFullCompactionService);
   const loop = agent.get(IAgentLoopService);
 
   try {
     await agent.rpc.prompt({ input: [{ type: 'text', text: 'Prompt A' }], promptId: 'p_a' });
     await model.hold('cancel-hold').reached();
 
-    queue.submitCompact({ agentId: 'main', commandId: 'cmd_compact' });
-    expect(() => queue.submitCompact({ agentId: 'main', commandId: 'cmd_compact_2' })).toThrow(/already queued/);
+    compaction.submitCompact({ commandId: 'cmd_compact' });
+    expect(() => compaction.submitCompact({ commandId: 'cmd_compact_2' })).toThrow(/already queued/);
 
     expect(loop.cancel()).toBe(true);
     await model.hold('compact-hold').reached();
-    expect(() => queue.submitCompact({ agentId: 'main', commandId: 'cmd_compact_3' })).toThrow(/already running/);
+    expect(() => compaction.submitCompact({ commandId: 'cmd_compact_3' })).toThrow(/already running/);
 
     model.hold('compact-hold').release();
     await loop.settled();
 
-    expect(queue.list('main')).toEqual([]);
+    expect(queuedIds(loop)).toEqual([]);
     expect(model.requests('compaction')).toHaveLength(1);
     expect(loop.loop.state.held).toBe(false);
   } finally {
@@ -202,7 +210,7 @@ for (const seed of [1, 7, 42, 1337, 9001]) {
       ...Array.from({ length: 5 }, (_, i) => say(`followup ${i}`)),
     );
 
-    const queue = agent.get(ISessionCommandQueue);
+    const compaction = agent.get(IAgentFullCompactionService);
     const activity = agent.get(ISessionActivityView);
     const loop = agent.get(IAgentLoopService);
     const bus = agent.get(IEventBus);
@@ -244,7 +252,7 @@ for (const seed of [1, 7, 42, 1337, 9001]) {
       for (const id of shuffled) {
         if (id === duplicateCompact) continue;
         if (id.startsWith('c_')) {
-          queue.submitCompact({ agentId: 'main', commandId: id, instruction: `keep ${id}` });
+          compaction.submitCompact({ commandId: id, instruction: `keep ${id}` });
         } else {
           await agent.rpc.prompt({ input: [{ type: 'text', text: `body ${id}` }], promptId: id });
         }
@@ -252,29 +260,29 @@ for (const seed of [1, 7, 42, 1337, 9001]) {
       }
       expect(firstCompact).toBeDefined();
       expect(duplicateCompact).toBeDefined();
-      expect(() => queue.submitCompact({ agentId: 'main', commandId: duplicateCompact!, instruction: `keep ${duplicateCompact}` }))
+      expect(() => compaction.submitCompact({ commandId: duplicateCompact!, instruction: `keep ${duplicateCompact}` }))
         .toThrow(/already queued/);
 
       const movable = expected.slice(1);
       const movedId = pick(movable);
       const anchorId = pick(movable.filter((id) => id !== movedId));
-      queue.move('main', movedId, anchorId);
+      expect(loop.loop.moveQueued(movedId, anchorId)).toBe(true);
       expected.splice(expected.indexOf(movedId), 1);
       expected.splice(expected.indexOf(anchorId), 0, movedId);
 
       const cancelPrompt = pick(expected.slice(1).filter((id) => id.startsWith('p_')));
       const cancelCompact = pick(expected.slice(1).filter((id) => id.startsWith('c_')));
-      expect(queue.cancel('main', cancelPrompt)).toBe(true);
-      expect(queue.cancel('main', cancelCompact)).toBe(true);
+      expect(loop.loop.cancel(cancelPrompt)?.canceled).toBe(true);
+      expect(loop.loop.cancel(cancelCompact)?.canceled).toBe(true);
       expected.splice(expected.indexOf(cancelPrompt), 1);
       expected.splice(expected.indexOf(cancelCompact), 1);
 
       const steerTarget = pick(expected.slice(1).filter((id) => id.startsWith('p_')));
-      await queue.steer('main', [steerTarget]);
+      await loop.steer([steerTarget]);
       expected.splice(expected.indexOf(steerTarget), 1);
       expected.splice(1, 0, steerTarget);
 
-      expect(queue.list('main').map((command) => command.commandId)).toEqual(expected.slice(2));
+      expect(queuedIds(loop)).toEqual(expected.slice(2));
 
       expect(expected.filter((id) => !id.startsWith('c_'))).toHaveLength(6);
       expect(expected.filter((id) => id.startsWith('c_'))).toHaveLength(0);
@@ -295,7 +303,7 @@ for (const seed of [1, 7, 42, 1337, 9001]) {
       expect(busyStates.slice(0, -1)).not.toContain(false);
       expect(busyStates.at(-1)).toBe(false);
       expect(activity.state().busy).toBe(false);
-      expect(queue.list('main')).toEqual([]);
+      expect(queuedIds(loop)).toEqual([]);
     } finally {
       model.hold(`seed-${seed}-hold`).release();
       gate.dispose();

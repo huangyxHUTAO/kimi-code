@@ -14,6 +14,9 @@ import { llmErrorName, llmErrorRequestId, type LlmOutcome } from '@moonshot-ai/c
 import { retryBackoffDelay, sleepForRetry } from '#/_base/utils/retry';
 import { IAgentLoopService, type LoopErrorContext } from '#/agent/loop/loop';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
+import { canDispatchImmediately, LoopHostCommandContribution } from '#/agent/loop/hostCommandContribution';
+import { newMessageId } from '#/agent/contextMemory/messageId';
+import { queuedCommandId } from '@moonshot-ai/core/loop/index';
 import { isAbortError } from '#/_base/utils/abort';
 import type { ProfileModelContext } from '#/agent/profile/profile';
 import {
@@ -50,9 +53,12 @@ import { renderCompactionInstruction } from './compactionInstruction';
 import { renderContextRecoveryPointer } from './contextRecovery';
 import {
   IAgentFullCompactionService,
+  isCompactCommandPayload,
   type FullCompactionInput,
   type FullCompactionTask,
   type QueuedManualCompactionInput,
+  type SubmitCompactAck,
+  type SubmitCompactInput,
 } from './fullCompaction';
 import {
   RuntimeCompactionStrategy,
@@ -167,6 +173,13 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       () => this.resolveModelContextWithEffectiveMax(),
       (message) => this.tokenCounting.estimateMessage(message),
     );
+    this.provide(LoopHostCommandContribution, {
+      kind: 'compact',
+      run: (command, signal) => {
+        const payload = isCompactCommandPayload(command.payload) ? command.payload : {};
+        return this.runQueued({ commandId: command.id, instruction: payload.instruction }, signal);
+      },
+    });
     this._register(
       this.dispatcher.hooks.onDidRestore.register('full-compaction', async (_ctx, next) => {
         this.normalizeAfterReplay();
@@ -344,6 +357,34 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
 
   begin(input: FullCompactionInput): boolean {
     return this.start(input, false) !== undefined;
+  }
+
+  submitCompact(input: SubmitCompactInput): SubmitCompactAck {
+    const commandId = input.commandId ?? newMessageId();
+    const loopState = this.loopService.loop.state;
+    if (loopState.status !== 'running' && loopState.activeCommand === undefined && this.loopService.rawHistory().length === 0) {
+      throw new Error2(ErrorCodes.COMPACTION_UNABLE, 'No messages to compact in current history.');
+    }
+    if (this._compacting !== null || loopState.activeCommand?.kind === 'compact') {
+      throw new Error2(ErrorCodes.COMPACTION_UNABLE, 'A compaction is already running. Wait for it to finish, then retry.');
+    }
+    if (loopState.inbox.commands.some((entry) => entry.kind === 'host' && entry.command.kind === 'compact')) {
+      throw new Error2(ErrorCodes.COMPACTION_UNABLE, 'A compaction is already queued.');
+    }
+    if (loopState.inbox.commands.some((entry) => queuedCommandId(entry) === commandId)) {
+      throw new Error2(ErrorCodes.REQUEST_INVALID, `command ${commandId} is already queued`);
+    }
+    const immediate = canDispatchImmediately(this.loopService.loop);
+    const accepted = this.loopService.loop.submitCommand({
+      id: commandId,
+      kind: 'compact',
+      payload: input.instruction === undefined ? {} : { instruction: input.instruction },
+      createdAt: new Date().toISOString(),
+    });
+    if (!accepted) {
+      throw new Error2(ErrorCodes.SESSION_BUSY, 'Agent loop is closing');
+    }
+    return { commandId, acceptedAs: immediate ? 'compact' : 'queue' };
   }
 
   async runQueued(input: QueuedManualCompactionInput, signal: AbortSignal): Promise<void> {

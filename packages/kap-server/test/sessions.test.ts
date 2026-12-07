@@ -58,7 +58,6 @@ import {
   ISessionActivityView,
   ISessionIndex,
   ISessionIndexMirror,
-  ISessionCommandQueue,
   ISessionManager,
   ISessionMcpHandle,
   ISessionMetadata,
@@ -2922,18 +2921,18 @@ describe('server-v2 /api/v1/sessions', () => {
     const id = created.body.data.id;
     const session = getLiveSessionById((server as RunningServer).core.accessor, id);
     if (session === undefined) throw new Error('expected live session');
-    await session.accessor
-      .get(IAgentLifecycleService)
-      .create({ agentId: MAIN_AGENT_ID });
+    const lifecycle = session.accessor.get(IAgentLifecycleService);
+    await lifecycle.create({ agentId: MAIN_AGENT_ID });
+    const main = lifecycle.handleOf(MAIN_AGENT_ID)!;
     const submitCompact = vi
-      .spyOn(session.accessor.get(ISessionCommandQueue), 'submitCompact')
+      .spyOn(main.accessor.get(IAgentFullCompactionService), 'submitCompact')
       .mockReturnValue({ commandId: 'cmd_compact_1', acceptedAs: 'queue' });
 
     try {
       const response = await postJson<{ accepted_as: string; prompt_id: string }>(`/api/v1/sessions/${id}:compact`, { instruction: 'keep the plan' });
       expect(response.body.code).toBe(0);
       expect(response.body.data).toEqual({ accepted_as: 'queue', prompt_id: 'cmd_compact_1' });
-      expect(submitCompact).toHaveBeenCalledWith({ agentId: MAIN_AGENT_ID, instruction: 'keep the plan' });
+      expect(submitCompact).toHaveBeenCalledWith({ instruction: 'keep the plan' });
     } finally {
       submitCompact.mockRestore();
     }

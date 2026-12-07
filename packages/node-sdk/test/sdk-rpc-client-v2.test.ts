@@ -43,7 +43,7 @@ import {
   IAgentTodoService,
   IAgentLifecycleService,
   IAgentConversationUndoService,
-  ISessionCommandQueue,
+  IAgentFullCompactionService,
   IAgentPluginCommandService,
   IAgentLoopService,
   IAgentSkillService,
@@ -1325,7 +1325,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       const submitSpy = vi.spyOn(main.accessor.get(IAgentLoopService), 'submit');
       const steerSpy = vi.spyOn(main.accessor.get(IAgentLoopService), 'notifyClient');
       const skillsSpy = vi.spyOn(main.accessor.get(IAgentSkillService), 'promptWithSkills');
-      const beginSpy = vi.spyOn(main.accessor.get(ISessionCommandQueue), 'submitCompact');
+      const beginSpy = vi.spyOn(main.accessor.get(IAgentFullCompactionService), 'submitCompact');
       const undoSpy = vi.spyOn(main.accessor.get(IAgentConversationUndoService), 'undo');
       const activateSpy = vi.spyOn(main.accessor.get(IAgentPluginCommandService), 'activate');
 
@@ -1445,7 +1445,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       expect(getLiveSessionById(client.engineAccessor, 'ses_stale')).not.toBe(before);
 
       const begin = vi
-        .spyOn(getLiveSessionById(client.engineAccessor, 'ses_stale')!.accessor.get(ISessionCommandQueue), 'submitCompact')
+        .spyOn((await mainOf()).accessor.get(IAgentFullCompactionService), 'submitCompact')
         .mockImplementationOnce(() => {
           throw stale();
         });

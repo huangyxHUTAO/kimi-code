@@ -56,7 +56,12 @@ import {
 } from '@moonshot-ai/core/llm/message';
 import { BugIndicatingError, ErrorCodes, Error2, isError2, toKimiErrorPayload } from '#/errors';
 import { AgentErrorEvent } from '#/agent/mcp/mcpEvents';
-import { canDispatchImmediately, ISessionCommandQueue } from '#/features/commandQueue/commandQueue';
+import type { CollectionView } from '#/_base/di/collection';
+import {
+  canDispatchImmediately,
+  LoopHostCommandContribution,
+  type LoopHostCommandHandler,
+} from './hostCommandContribution';
 import { OrderedHookSlot } from '#/hooks';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import { newMessageId } from '#/agent/contextMemory/messageId';
@@ -244,6 +249,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @IAgentMediaResolverService private readonly mediaResolver: IAgentMediaResolverService,
     @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
     @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
+    @LoopHostCommandContribution private readonly hostCommands: CollectionView<LoopHostCommandHandler>,
   ) {
     super();
     const space = this.scopeContext.agentContext.space;
@@ -322,8 +328,14 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const loop = createLoop({
       llmObserver: this.observer,
       runHostCommand: async (command, { signal }) => {
-        const queue = this.instantiation.invokeFunction((accessor) => accessor.get(ISessionCommandQueue));
-        await queue.runHostCommand(this.scopeContext.agentId, command, signal);
+        const handlers = this.hostCommands.items.filter((handler) => handler.kind === command.kind);
+        if (handlers.length !== 1) {
+          throw new Error2(
+            ErrorCodes.REQUEST_INVALID,
+            `expected exactly one handler for host command kind ${command.kind}, found ${handlers.length}`,
+          );
+        }
+        await handlers[0]!.run(command, signal);
       },
       onHostCommandError: (error) => {
         const payload = toKimiErrorPayload(error);

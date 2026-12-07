@@ -20,7 +20,6 @@ import {
   ISessionTitleService,
   IEventService,
   SessionCreated,
-  ISessionCommandQueue,
   ISessionManager,
   patchSessionMetadata,
   IHostFileSystem,
@@ -909,9 +908,8 @@ async function compactSessionAction(
     if (session === undefined) {
       throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
     }
-    await ensureMainAgent(session);
-    return session.accessor.get(ISessionCommandQueue).submitCompact({
-      agentId: MAIN_AGENT_ID,
+    const main = await ensureMainAgent(session);
+    return main.accessor.get(IAgentFullCompactionService).submitCompact({
       instruction: normalizeOptional(body.instruction),
     });
   });
@@ -1239,12 +1237,12 @@ async function reloadSessionAction(ctx: SessionActionCtx): Promise<void> {
   const indexEntry =
     live === undefined ? await core.accessor.get(ISessionIndex).get(id) : undefined;
   if (live !== undefined) {
-    const commandQueue = live.accessor.get(ISessionCommandQueue);
     const agentLifecycle = live.accessor.get(IAgentLifecycleService);
     for (const agent of agentLifecycle.list()) {
       const agentHandle = agentLifecycle.handleOf(agent.agentId);
       if (agentHandle === undefined) continue;
-      if (!commandQueue.isIdle(agent.agentId)) {
+      const loopState = agentHandle.accessor.get(IAgentLoopService).loop.state;
+      if (loopState.inbox.commands.length > 0 || loopState.activeCommand !== undefined) {
         throw new Error2(
           ErrorCodes.SESSION_BUSY,
           `Session "${id}" cannot be reloaded while commands are queued or running`,
