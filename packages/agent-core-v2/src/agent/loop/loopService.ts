@@ -1085,6 +1085,12 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     );
     const pending = pendingPromptIds();
     const ids = new Set(promptIds);
+    const queuedHostIds = new Set(
+      loop.state.inbox.commands.flatMap((entry) => entry.kind === 'host' ? [entry.command.id] : []),
+    );
+    if (promptIds.some((id) => queuedHostIds.has(id))) {
+      throw new Error2(ErrorCodes.REQUEST_INVALID, 'host commands cannot be steered as prompts');
+    }
     if (ids.size !== promptIds.length || ![...ids].every((id) => pending.has(id))) {
       throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, 'one or more prompts are not pending');
     }

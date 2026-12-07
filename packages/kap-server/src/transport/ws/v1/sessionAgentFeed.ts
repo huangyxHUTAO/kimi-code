@@ -142,7 +142,6 @@ class AgentWatch implements IDisposable {
       }
       this.subscriptions.push(
         onCoreLoopEvent(bus, 'prompt.canceled', (event) => {
-          this.schedule();
           if (event.startingTurnId === undefined) return;
           const loop = optionalService(this.handle, IAgentLoopService)?.loop;
           if (loop === undefined) return;
