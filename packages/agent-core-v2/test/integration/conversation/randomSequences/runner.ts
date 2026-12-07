@@ -680,6 +680,7 @@ export class Conversation {
 
   async compact(rejected = false): Promise<void> {
     if (rejected) this.model.lane('compaction').script(httpError(400, { message: CONTEXT_TOO_LONG }));
+    this.dropBreaksOutsideSummaryPrefix();
     this.declarePendingBreaks(rejected);
     const finished = this.agent.onceAny(['compaction.completed', 'compaction.cancelled', 'compaction.blocked', 'error']);
     await this.agent.rpc.beginCompaction({});
@@ -797,6 +798,31 @@ export class Conversation {
         this.model.expectCacheBreak('the provider rejected the compaction as too long, and the retry leaves out the oldest messages', { at: 'history' });
       }
     }
+  }
+
+  private dropBreaksOutsideSummaryPrefix(): void {
+    const history = this.loop().history();
+    let prefixLength = history.length;
+    for (let i = history.length - 1; i >= 0; i--) {
+      const message = history[i]!;
+      if (message.role === 'assistant' && message.usage !== undefined) {
+        prefixLength = i;
+        break;
+      }
+    }
+    if (prefixLength === history.length) return;
+    const prefix = history.slice(0, prefixLength);
+    this.pendingBreaks = this.pendingBreaks.filter((pending) => {
+      if (pending.part !== 'history' || pending.kept === undefined) return true;
+      const kept = pending.kept;
+      const insidePrefix = prefix.some((message) =>
+        message.content.some((part) => part.type === 'text' && part.text.includes(kept)) ||
+        (message.role === 'assistant' && message.toolCalls.some((call) => call.id === kept)),
+      );
+      if (insidePrefix) return true;
+      this.log.push(`  no break declared because ${pending.reason}; compaction summarizes only the prefix before that change`);
+      return false;
+    });
   }
 
   private lastMainRequest(model: string): ModelRequest | undefined {
