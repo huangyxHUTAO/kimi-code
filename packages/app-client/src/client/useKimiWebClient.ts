@@ -919,6 +919,9 @@ function mainCompacting(sessionId: string): boolean {
   return agentStatesStore().stateOf(sessionId, MAIN_AGENT_ID)?.compacting === true;
 }
 
+const isMainCompactingOrStarting = (sessionId: string): boolean =>
+  mainCompacting(sessionId) || promptStore().isCompactStarting(sessionId);
+
 function observeMainCompaction(sessionId: string): void {
   if (!mainCompacting(sessionId)) return;
   failedCompactionSettled.delete(sessionId);
@@ -1987,7 +1990,7 @@ const continuePending = computed<boolean>(() => {
 const working = computed<boolean>(() => {
   if (inFlight.value || turnActive.value || promptPending.value || continuePending.value) return true;
   const sid = rawState.activeSessionId;
-  return sid !== undefined && latestMainAgentTurnRunning(sid);
+  return sid !== undefined && (latestMainAgentTurnRunning(sid) || isMainCompactingOrStarting(sid));
 });
 
 watch(
@@ -2224,9 +2227,6 @@ const todos = computed<TodoView[]>(() => {
     .todosOf(sid, MAIN_AGENT_ID)
     .map((item) => ({ title: item.title, status: item.status }));
 });
-
-const isMainCompactingOrStarting = (sessionId: string): boolean =>
-  mainCompacting(sessionId) || promptStore().isCompactStarting(sessionId);
 
 const compaction = computed<CompactionStatus | null>(() => {
   const sid = rawState.activeSessionId;

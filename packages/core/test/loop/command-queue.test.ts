@@ -298,6 +298,55 @@ describe('Loop command FIFO and host command state', () => {
     }
   });
 
+  it('aborts an active host command and honors the continuation option', async () => {
+    for (const continueAfterAbort of [false, true]) {
+      const seen: string[] = [];
+      const started = deferred();
+      const errors: unknown[] = [];
+      const loop = createLoop({
+        requester: fullRequester((request) => {
+          const text = extractText(request.content.messages.at(-1)!);
+          seen.push(`prompt:${text}`);
+          return done(`reply:${text}`);
+        }),
+        executor,
+        runHostCommand: async (command, { signal }) => {
+          seen.push(`host:${command.id}`);
+          started.resolve();
+          await new Promise<void>((resolve) => {
+            if (signal.aborted) {
+              resolve();
+              return;
+            }
+            signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+        },
+        onHostCommandError: (error) => {
+          errors.push(error);
+        },
+      });
+      try {
+        loop.start();
+        loop.submitCommand({ id: 'c_1', kind: 'compact' });
+        loop.submit(createUserMessage('B', { promptId: 'p_b' }));
+        await started.promise;
+        expect(loop.state.activeCommand?.id).toBe('c_1');
+
+        loop.abort(new Error('user stop'), { continue: continueAfterAbort });
+        await loop.waitForIdle();
+
+        expect(loop.state.activeCommand).toBeUndefined();
+        expect(errors).toEqual([]);
+        expect(seen).toEqual(continueAfterAbort ? ['host:c_1', 'prompt:B'] : ['host:c_1']);
+        expect(commandIds(loop.state.inbox.commands)).toEqual(continueAfterAbort ? [] : ['p_b']);
+        expect(loop.state.held).toBe(!continueAfterAbort);
+        expect(loop.state.hasPendingWork).toBe(!continueAfterAbort);
+      } finally {
+        await loop.close();
+      }
+    }
+  });
+
   it('aborts an active host command during quiesceAndClose', async () => {
     const started = deferred();
     let aborted = false;

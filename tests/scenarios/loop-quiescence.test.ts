@@ -54,6 +54,47 @@ describe('loop quiescence and prompt settlement over KAP', () => {
     ]);
   });
 
+  test('cancels a running queued compaction over KAP after stopping the active turn and continues queued prompts', async ({ kap, model }) => {
+    model.script(held('turn-hold', say('unused')), say('tail answer'));
+    model.lane('compaction').script(held('compact-hold', say('unused summary')));
+    const ws = await kap.connect();
+    const session = await kap.createSession();
+    await ws.subscribe(session.id);
+
+    await kap.prompt(session.id, 'stop this turn', { promptId: 'p_first' });
+    await model.hold('turn-hold').reached();
+    try {
+      const compact = await kap.compact(session.id);
+      expect(compact.accepted_as).toBe('queue');
+      expect(await kap.prompt(session.id, 'run after compact', { promptId: 'p_tail' })).toMatchObject({ status: 'queued' });
+
+      await kap.rest.post(`/api/v1/sessions/${session.id}/prompts/p_first:abort`, {});
+      await model.hold('compact-hold').reached();
+      await ws.waitFor(
+        (frame) => frame.type === 'agent' && frame['session_id'] === session.id && frame['agent_id'] === 'main' && frame['compacting'] === true,
+      );
+      expect(await kap.session(session.id)).toMatchObject({ activity: 'background' });
+
+      expect(await kap.cancel(session.id)).toEqual({ cancelled: true });
+      await ws.waitFor(
+        (frame) => frame.type === 'agent' && frame['session_id'] === session.id && frame['agent_id'] === 'main' && frame['compacting'] === false,
+      );
+      await kap.waitIdle(session.id);
+    } finally {
+      model.hold('turn-hold').release();
+      model.hold('compact-hold').release();
+    }
+
+    expect(model.requests('compaction')).toHaveLength(1);
+    const requests = model.requests('main');
+    expect(requests).toHaveLength(2);
+    expect(requests[1]?.userTextsSinceReply.at(-1)).toBe('run after compact');
+    expect(JSON.stringify(requests)).not.toContain('unused summary');
+
+    const turns = await kap.turns(session.id);
+    expect(turns.at(-1)).toMatchObject({ kind: 'agent', outcome: 'completed' });
+  });
+
   test('reports idle to a client that subscribes mid-turn once the in-flight turn ends', async ({ kap, model }) => {
     model.script(held('mid-turn', say(['chunk one ', 'chunk two']), 1));
     const early = await kap.connect();

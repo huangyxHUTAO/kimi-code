@@ -995,6 +995,11 @@ class LoopActor implements Loop {
     this.actor.act((ctrl) => {
       ctrl.defer(() => {
         if (!this.open()) return;
+        if (ctrl.state.status === 'command') {
+          this.held = !continueAfterAbort;
+          this.commandProc?.cancel(reason);
+          return;
+        }
         this.requestAbort(this.turn, reason, continueAfterAbort);
       });
     });

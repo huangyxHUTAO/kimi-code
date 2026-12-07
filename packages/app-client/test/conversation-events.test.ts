@@ -414,6 +414,21 @@ describe('conversation events in the client', () => {
     expect(h.client.activity.value).toBe('idle');
   });
 
+  it('keeps working and running while the main agent is compacting without an active turn', async () => {
+    const h = await boot();
+    h.startTurn('s1', 0, 'msg_stop', 'stop me');
+    h.endTurn('s1', 0, 'interrupted');
+    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+
+    h.agentStatus('s1', 'compacting');
+    expect(h.client.working.value).toBe(true);
+    expect(h.client.activity.value).toBe('running');
+
+    h.agentStatus('s1', 'idle');
+    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+    expect(h.client.activity.value).toBe('idle');
+  });
+
   it('stops counting a running conversation turn once the conversation failed to load and the agent is idle', async () => {
     const h = await boot();
     h.startTurn('s1', 0, 'msg_before_restart', 'work');

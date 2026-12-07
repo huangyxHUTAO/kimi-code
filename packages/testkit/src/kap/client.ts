@@ -153,7 +153,7 @@ export class KapClient {
     return session;
   }
 
-  compact(sessionId: string, instruction?: string): Promise<Record<string, never>> {
+  compact(sessionId: string, instruction?: string): Promise<{ readonly accepted_as: 'compact' | 'queue'; readonly prompt_id: string }> {
     return this.rest.post(`${sessionPath(sessionId)}:compact`, { instruction });
   }
 

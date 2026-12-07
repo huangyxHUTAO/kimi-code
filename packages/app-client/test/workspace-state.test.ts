@@ -517,6 +517,21 @@ describe('useWorkspaceState — abortCurrentPrompt', () => {
     expect(apiMock.cancelSession).toHaveBeenCalledWith('sess_1');
   });
 
+  it('cancels the session when the main agent is compacting without a prompt id', async () => {
+    apiMock.cancelSession.mockResolvedValue({ cancelled: true });
+    const workspace = createWorkspaceRig(createState(), {
+      ...createDeps(),
+      promptIdToAbort: () => undefined,
+      isMainTurnRunning: () => false,
+      isCompacting: () => true,
+    });
+
+    expect(await workspace.abortCurrentPrompt()).toBe(true);
+
+    expect(apiMock.abortPrompt).not.toHaveBeenCalled();
+    expect(apiMock.cancelSession).toHaveBeenCalledWith('sess_1');
+  });
+
   it('does not fall back when prompt abort succeeds, and drops the aborted prompt bubble', async () => {
     apiMock.abortPrompt.mockResolvedValue({ aborted: true });
     promptStore().setOptimisticMessages('sess_1', [

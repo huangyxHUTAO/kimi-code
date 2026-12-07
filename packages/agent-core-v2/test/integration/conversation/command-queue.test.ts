@@ -135,6 +135,45 @@ test('resumes a queued compaction when the active turn is cancelled and rejects 
   }
 });
 
+test('cancels a running queued compaction without cancelling prompts queued behind it', async ({ agent, model }) => {
+  model.script(held('turn-hold', say('unused')), say('reply B'));
+  model.lane('compaction').script(held('compact-hold', say('Summary after cancel.')));
+
+  const compaction = agent.get(IAgentFullCompactionService);
+  const loop = agent.get(IAgentLoopService);
+  const activity = agent.get(ISessionActivityView);
+
+  try {
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Prompt A' }], promptId: 'p_a' });
+    await model.hold('turn-hold').reached();
+
+    compaction.submitCompact({ commandId: 'cmd_compact' });
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Prompt B' }], promptId: 'p_b' });
+
+    expect(loop.cancel()).toBe(true);
+    await model.hold('compact-hold').reached();
+    expect(loop.loop.state.activeCommand?.id).toBe('cmd_compact');
+    expect(compaction.compacting).not.toBeNull();
+    expect(queuedIds(loop)).toEqual(['p_b']);
+    expect(activity.state()).toMatchObject({ busy: true, mainTurnActive: false });
+
+    expect(loop.cancel()).toBe(true);
+    await loop.settled();
+
+    expect(compaction.compacting).toBeNull();
+    expect(loop.loop.state.activeCommand).toBeUndefined();
+    expect(queuedIds(loop)).toEqual([]);
+    expect(activity.state().busy).toBe(false);
+    const mainRequests = model.requests('main');
+    expect(mainRequests).toHaveLength(2);
+    expect(mainRequests[1]!.texts('user').at(-1)).toContain('Prompt B');
+    expect(mainRequests[1]!.texts('user')).not.toEqual(expect.arrayContaining([expect.stringContaining('Summary after cancel.')]));
+  } finally {
+    model.hold('turn-hold').release();
+    model.hold('compact-hold').release();
+  }
+});
+
 test('cancels a starting prompt without reporting prompt not found or leaving background activity stuck', async ({ agent, model }) => {
   const loop = agent.get(IAgentLoopService);
   const activity = agent.get(ISessionActivityView);

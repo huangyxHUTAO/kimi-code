@@ -1309,6 +1309,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const cancellation = reason ?? userCancellationReason();
     if (target?.promptId === undefined) {
       if (target?.turnId !== undefined) return this.cancelActiveTurn(target.turnId, cancellation, options);
+      if (this.cancelActiveCommand(cancellation, options)) return true;
       const awaitingPromptId = this.promptAwaitingItsTurn();
       if (awaitingPromptId !== undefined) return this.cancel({ promptId: awaitingPromptId }, cancellation, options);
       if (this.cancelActiveTurn(undefined, cancellation, options)) return true;
@@ -1319,6 +1320,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     }
     const { promptId } = target;
     if (this.prompts.isActive(promptId)) return this.cancelActiveTurn(undefined, cancellation, options);
+    if (this.loop.state.activeCommand?.id === promptId) return this.cancelActiveCommand(cancellation, options);
     const promptSnapshot = this.promptSnapshot(promptId);
     if (promptSnapshot === undefined) {
       const admission = this.clientPromptAdmissions.find((candidate) => candidate.promptId === promptId);
@@ -1403,15 +1405,29 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       }));
     }
     this.turns.abort(activeTurnId, cancellation);
-    const hasUserContinuation =
-      loop.state.inbox.commands.some((entry) =>
-        entry.kind === 'host' || entry.message.attributes?.origin?.kind === 'user',
-      ) ||
-      loop.state.inbox.notify.some((entry) => entry.attributes?.origin?.kind === 'user');
     loop.abort(cancellation, {
-      continue: options?.continue ?? (!isUserCancellation(cancellation) || hasUserContinuation),
+      continue: options?.continue ?? (!isUserCancellation(cancellation) || this.hasUserContinuation()),
     });
     return true;
+  }
+
+  private cancelActiveCommand(cancellation: unknown, options?: LoopCancelOptions): boolean {
+    const loop = this.loop;
+    if (loop.state.activeCommand === undefined) return false;
+    loop.abort(cancellation, {
+      continue: options?.continue ?? (!isUserCancellation(cancellation) || this.hasUserContinuation()),
+    });
+    return true;
+  }
+
+  private hasUserContinuation(): boolean {
+    const inbox = this.loop.state.inbox;
+    return (
+      inbox.commands.some((entry) =>
+        entry.kind === 'host' || entry.message.attributes?.origin?.kind === 'user',
+      ) ||
+      inbox.notify.some((entry) => entry.attributes?.origin?.kind === 'user')
+    );
   }
 
   private hasPendingRequests(): boolean {
