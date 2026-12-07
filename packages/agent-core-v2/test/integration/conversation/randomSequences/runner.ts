@@ -44,7 +44,6 @@ import type { ExecutableToolResult } from '#/tool/toolContract';
 
 import { breakpointFindings } from './anthropicBreakpoints';
 import {
-  GEMINI_MOVES_TEXT_BEFORE_RESULTS,
   KNOWN_BUGS,
   UNDO_DROPS_SETTLED_TOOLS,
   UNDO_KEEPS_TURN_REMINDERS,
@@ -108,11 +107,6 @@ interface PendingBreak {
   readonly since: number;
   readonly sentTo: ReadonlySet<string>;
   readonly declaredFor: Set<string>;
-  readonly goneWithTurn?: string;
-}
-
-interface GoogleContents {
-  readonly contents?: readonly { readonly parts?: readonly { readonly functionResponse?: { readonly id?: string } }[] }[];
 }
 
 export type SequenceProvider = 'kimi' | 'openai' | 'openai_responses' | 'anthropic' | 'google-genai';
@@ -152,7 +146,6 @@ export interface TurnScript {
 const RESUMED_AGENT_BREAKS = 'The agent resumed from the wire breaks the prompt cache that the live agent keeps:';
 const SETTLED_TOOLS_LOST_BREAK = `the agent resumed from the wire works out its tool list again and sends another one (${UNDO_DROPS_SETTLED_TOOLS.issue} ${UNDO_DROPS_SETTLED_TOOLS.title})`;
 const UNDO_BREAK = 'undo removes the last turn from the history';
-const RESULTS_MERGE_BREAK = `the next user message merges into the tool results the request ended with and goes first (${GEMINI_MOVES_TEXT_BEFORE_RESULTS.issue} ${GEMINI_MOVES_TEXT_BEFORE_RESULTS.title})`;
 
 export class SequenceFailure extends Error {
   constructor(step: string, readonly problems: readonly string[]) {
@@ -585,18 +578,6 @@ export class Conversation {
     this.pendingBreaks.push({ reason: UNDO_BREAK, part: 'history', kept, since: this.model.requests().length, sentTo, declaredFor: new Set() });
   }
 
-  expectSteerMergedIntoResults(held: ModelRequest): void {
-    const kept = this.resultsMergedInto(held);
-    if (kept !== undefined) this.model.expectCacheBreak(RESULTS_MERGE_BREAK, { at: 'history', keepsBefore: kept });
-  }
-
-  expectNextMessageMergedIntoResults(held: ModelRequest, stoppedTurn: string): void {
-    const kept = this.resultsMergedInto(held);
-    const model = this.model.promptCache().find((entry) => entry.request === held.index)?.model;
-    if (kept === undefined || model === undefined) return;
-    this.pendingBreaks.push({ reason: RESULTS_MERGE_BREAK, part: 'history', kept, since: this.model.requests().length, sentTo: new Set([model]), declaredFor: new Set(), goneWithTurn: stoppedTurn });
-  }
-
   async prompt(script: TurnScript, image = false): Promise<void> {
     this.declarePendingBreaks();
     this.laneOf(script.turn).script(...script.steps);
@@ -616,7 +597,6 @@ export class Conversation {
       const reminders = this.model.requests().map((request) => remindersAfterPrompt(request, prompt)).findLast((found) => found !== undefined) ?? [];
       for (const reminder of reminders) this.keptReminders.add(reminder);
     }
-    this.pendingBreaks = this.pendingBreaks.filter((pending) => pending.goneWithTurn !== prompt);
     while (this.handleNextEntry());
     await this.agent.rpc.undoHistory({ count: 1 });
     if (this.turnsSettlingTools.pop() === true) this.settledToolsUndone = true;
@@ -822,11 +802,6 @@ export class Conversation {
   private lastMainRequest(model: string): ModelRequest | undefined {
     const entry = this.model.promptCache().findLast((cached) => cached.role === 'main' && cached.model === model && !cached.rejected);
     return entry === undefined ? undefined : this.model.request(entry.request);
-  }
-
-  private resultsMergedInto(request: ModelRequest): string | undefined {
-    if (request.protocol !== 'google' || !this.excludes(GEMINI_MOVES_TEXT_BEFORE_RESULTS)) return undefined;
-    return (request.body as GoogleContents).contents?.at(-1)?.parts?.[0]?.functionResponse?.id;
   }
 
   private taskNotices(): number {
