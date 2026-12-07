@@ -24,7 +24,7 @@ import {
 import { stubSkill } from '../../../features/skill/catalog/stubs';
 import { vi } from 'vitest';
 
-import { appService, createCommandRunner, createTestAgent, execEnvServices, mcpServices, MOCK_PROVIDER, permissionRulesServices, skillServices, type TestAgentContext, type TestAgentOptions } from '../../../harness';
+import { appService, createCommandRunner, execEnvServices, mcpServices, MOCK_PROVIDER, permissionRulesServices, skillServices, type TestAgentContext, type TestAgentOptions, openTestAgent } from '../../../harness';
 import { RESUMED_AGENT_COMPACTED } from '../../../harness/resume-twin';
 import { shapeTool, toolResultCombinations, WRITE_NOTE } from '../../../harness/toolResultShapes';
 import type { RecordedEventEntry } from '../../../snapshot/events';
@@ -523,7 +523,7 @@ export class Conversation {
     const mcp = { server: await startFakeMcpHttpServer({ name: MCP_SERVER, tools: [mcpTool(MCP_SEARCH, 'Search the docs.')] }), manager: new McpConnectionManager({ reconnectRetryEnabled: true, resolveDefaults: () => MCP_RECONNECT_DELAYS }) };
     const clock = new SequenceClock();
     const processes = new ShellProcesses();
-    const agent = createTestAgent(
+    const agent = await openTestAgent(
       permissionRulesServices([{ decision: 'deny', scope: 'user', pattern: DENIED_TOOL, reason: 'The random sequences deny this tool.' }]),
       skillServices(skills),
       mcpServices({ manager: mcp.manager }),
