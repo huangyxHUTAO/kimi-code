@@ -358,17 +358,27 @@ export class SshKapBridge {
 
   async probe(): Promise<void> {
     const result = await this.collect(
-      [
-        '-T',
-        ...SSH_OPTIONS,
-        ...identityArgs(this.entry),
-        this.entry.host,
-        remoteKimiCommand(this.entry.remoteBin, 'server ensure-daemon --probe'),
-      ],
+      this.launchArgs(true),
       VERSION_TIMEOUT_MS,
     );
     if (checkBootstrapOutput(result.stdout)) return;
     throw sshFailure(result);
+  }
+
+  private launchProgram(): string {
+    return this.entry.command?.[0] ?? this.sshProgram;
+  }
+
+  private launchArgs(probe: boolean): string[] {
+    const command = this.entry.command;
+    if (command !== undefined) return [...command.slice(1), ...(probe ? ['--probe'] : [])];
+    return [
+      '-T',
+      ...SSH_OPTIONS,
+      ...identityArgs(this.entry),
+      this.entry.host,
+      remoteKimiCommand(this.entry.remoteBin, probe ? 'server ensure-daemon --probe' : 'server ensure-daemon'),
+    ];
   }
 
   private update(status: HostStatus, failure?: HostConnectFailure, error?: string): void {
@@ -409,15 +419,9 @@ export class SshKapBridge {
     if (this.disposed) return Promise.reject(new HostConnectError('unknown', 'host bridge disposed'));
     return new Promise<ActiveHostSession>((resolve, reject) => {
       const child = spawn(
-        this.sshProgram,
-        [
-          '-T',
-          ...SSH_OPTIONS,
-          ...identityArgs(this.entry),
-          this.entry.host,
-          remoteKimiCommand(this.entry.remoteBin, 'server ensure-daemon'),
-        ],
-        { stdio: ['pipe', 'pipe', 'pipe'], env: this.env },
+        this.launchProgram(),
+        this.launchArgs(false),
+        { stdio: ['pipe', 'pipe', 'pipe'], env: this.env, windowsHide: true },
       );
       this.track(child);
       if (this.disposed) {
@@ -550,7 +554,7 @@ export class SshKapBridge {
 
   private collect(args: readonly string[], timeoutMs: number): Promise<SshResult> {
     return new Promise((resolve) => {
-      const child = spawn(this.sshProgram, args, { stdio: ['ignore', 'pipe', 'pipe'], env: this.env });
+      const child = spawn(this.launchProgram(), args, { stdio: ['ignore', 'pipe', 'pipe'], env: this.env, windowsHide: true });
       this.track(child);
       let stdout = '';
       let stderr = '';

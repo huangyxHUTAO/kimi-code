@@ -8,6 +8,7 @@ const hostWireObjectSchema = z
     enabled: hostEntrySchema.shape.enabled,
     identity_file: z.string().min(1).optional(),
     remote_bin: z.string().min(1).optional(),
+    command: z.array(z.string().min(1)).min(1).optional(),
   })
   .strict();
 
@@ -18,4 +19,5 @@ export const hostWireSchema: z.ZodType<HostEntry, z.input<typeof hostWireObjectS
     enabled: entry.enabled,
     identityFile: entry.identity_file,
     remoteBin: entry.remote_bin,
+    command: entry.command,
   }));

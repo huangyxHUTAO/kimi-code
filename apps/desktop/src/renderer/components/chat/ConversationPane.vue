@@ -24,7 +24,7 @@ import { WorkspaceRecentSessions } from '@moonshot-ai/app-components';
 import { ConversationToc, type ConversationTocItem } from '@moonshot-ai/app-components';
 import TranscriptSearch from './TranscriptSearch.vue';
 import { KimiCodeWordmark, KimiMascotPeek } from '@moonshot-ai/app-components';
-import { CreateEnvironmentPicker, CreateSourceBranchPicker } from '@moonshot-ai/app-components';
+import { CreateBackendPicker, CreateEnvironmentPicker, CreateSourceBranchPicker } from '@moonshot-ai/app-components';
 import { Icon, Menu, MenuItem, MenuSearch, menuNavigationIndex, Spinner, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
 import { filterWorkspaces } from '@moonshot-ai/app-core/lib';
 import { safeRemove, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
@@ -293,6 +293,44 @@ function pickWorkspace(id: string): void {
   if (hostsStore().blocked(workspaces.value.find((workspace) => workspace.id === id)?.hostId)) return;
   wsPickOpen.value = false;
   if (id !== activeWorkspaceId.value) emit('selectWorkspace', id);
+}
+
+// agy2kimicodeweb: choose the agent backend (Kimi = local host, agy = the "agy" host)
+// for a new conversation. Switching keeps the same project folder by moving to
+// (or creating) the matching workspace on the other host.
+const AGY_HOST_ID = 'agy';
+const agyHost = computed(() => hostsStore().hosts.find((h) => h.id === AGY_HOST_ID && h.enabled !== false));
+const isAgyBackend = computed(() => activeHostId.value === AGY_HOST_ID);
+const backendSwitching = ref(false);
+const backendOptions = computed(() => [
+  { id: 'kimi', icon: 'sparkles', label: 'Kimi Code', description: 'Kimi Code agent' },
+  {
+    id: AGY_HOST_ID,
+    icon: 'robot',
+    label: agyHost.value?.name ?? 'Antigravity',
+    description: 'Google Antigravity (agy ACP)',
+    disabled: hostsStore().blocked(AGY_HOST_ID),
+  },
+]);
+const rootKey = (root: string): string => root.replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase();
+
+async function pickBackend(hostId: string | undefined): Promise<void> {
+  if ((hostId ?? undefined) === (activeHostId.value ?? undefined) || backendSwitching.value) return;
+  const current = workspaces.value.find((w) => w.id === activeWorkspaceId.value);
+  if (current === undefined) return;
+  const match = workspaces.value.find(
+    (w) => (w.hostId ?? undefined) === hostId && rootKey(w.root) === rootKey(current.root),
+  );
+  if (match !== undefined) {
+    emit('selectWorkspace', match.id);
+    return;
+  }
+  backendSwitching.value = true;
+  try {
+    await workspacesStore().createWorkspace({ paths: [current.root], name: current.name, hostId });
+  } finally {
+    backendSwitching.value = false;
+  }
 }
 
 safeRemove(STORAGE_KEYS.contentAlign);
@@ -976,8 +1014,17 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
                 <span>{{ t('conversation.addWorkspace') }}</span>
               </button>
               <template v-if="hasWorkspaces">
-                <CreateEnvironmentPicker :workspace-id="activeWorkspaceId" />
-                <CreateSourceBranchPicker :workspace-id="activeWorkspaceId" />
+                <CreateBackendPicker
+                  v-if="agyHost"
+                  :options="backendOptions"
+                  :current="isAgyBackend ? AGY_HOST_ID : 'kimi'"
+                  :busy="backendSwitching"
+                  @select="pickBackend($event === 'kimi' ? undefined : $event)"
+                />
+                <template v-if="!isAgyBackend">
+                  <CreateEnvironmentPicker :workspace-id="activeWorkspaceId" />
+                  <CreateSourceBranchPicker :workspace-id="activeWorkspaceId" />
+                </template>
               </template>
               <HostNotice class="empty-host-notice" :host-id="activeHostId" />
               <KimiMascotPeek ref="mascotRef" class="ws-mascot" />

@@ -13,6 +13,10 @@ export const hostEntrySchema = z
     enabled: z.boolean().optional(),
     identityFile: z.string().min(1).optional(),
     remoteBin: z.string().min(1).optional(),
+    // Local transport: spawn this argv instead of ssh. The process must speak
+    // the stdio host RPC (ensure-daemon marker + JSONL frames). `host` is then
+    // only a display label.
+    command: z.array(z.string().min(1)).min(1).optional(),
   })
   .strict();
 
